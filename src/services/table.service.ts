@@ -67,6 +67,17 @@ export function claimSeat(code: string, participantId: string): Participant | nu
   return participant;
 }
 
+export function unclaimSeat(code: string, participantId: string): Participant | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant) return null;
+
+  participant.claimed = false;
+  return participant;
+}
+
 export function addItem(code: string, req: AddItemRequest): Item | null {
   const table = tables.get(code.toUpperCase());
   if (!table) return null;

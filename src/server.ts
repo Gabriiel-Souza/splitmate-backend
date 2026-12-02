@@ -135,6 +135,27 @@ v1.post('/tables/:code/participants/:participantId/claim', (req, res) => {
   res.json(tableService.getTable(code));
 });
 
+// POST /tables/:code/participants/:participantId/unclaim — desfaz reivindicação
+v1.post('/tables/:code/participants/:participantId/unclaim', (req, res) => {
+  const { code, participantId } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant) {
+    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
+    return;
+  }
+
+  tableService.unclaimSeat(code, participantId);
+  broadcast(code);
+  res.json(tableService.getTable(code));
+});
+
 // ── Items ─────────────────────────────────────────────────────────────────────
 
 // POST /tables/:code/items — adiciona item
