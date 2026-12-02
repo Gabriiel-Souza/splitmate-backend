@@ -2,11 +2,13 @@ import express from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
+import swaggerUi from 'swagger-ui-express';
 import * as tableService from './services/table.service.js';
 import {
   CreateTableRequest, AddParticipantRequest,
   AddItemRequest, UpdateServiceFeeRequest,
 } from './models/table.models.js';
+import { swaggerSpec } from './swagger.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -18,8 +20,19 @@ const io = new SocketIOServer(httpServer, {
 app.use(cors());
 app.use(express.json());
 
-// ─── Helper: broadcast após cada mutação ─────────────────────────────────────
+// ─── Swagger UI ───────────────────────────────────────────────────────────────
+app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+  customSiteTitle: 'SplitMate API Docs',
+  customCss: '.swagger-ui .topbar { background-color: #5852F2; }',
+}));
 
+// Redireciona /api para /api/docs por conveniência
+app.get('/api', (_req, res) => res.redirect('/api/docs'));
+
+// ─── Router v1 ────────────────────────────────────────────────────────────────
+const v1 = express.Router();
+
+// ─── Helper: broadcast após cada mutação ─────────────────────────────────────
 function broadcast(code: string): void {
   const upper = code.toUpperCase();
   const table = tableService.getTable(upper);
@@ -29,14 +42,15 @@ function broadcast(code: string): void {
   io.to(upper).emit('tableUpdated', { table, summary });
 }
 
-// ─── Rotas ───────────────────────────────────────────────────────────────────
-
-app.get('/api/health', (_req, res) => {
+// ── Health ────────────────────────────────────────────────────────────────────
+v1.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// POST /api/tables — cria mesa
-app.post('/api/tables', (req, res) => {
+// ── Tables ────────────────────────────────────────────────────────────────────
+
+// POST /tables — cria mesa
+v1.post('/tables', (req, res) => {
   const body = req.body as CreateTableRequest;
 
   if (!body.venueName?.trim()) {
@@ -52,8 +66,8 @@ app.post('/api/tables', (req, res) => {
   res.status(201).json(table);
 });
 
-// GET /api/tables/:code — busca mesa
-app.get('/api/tables/:code', (req, res) => {
+// GET /tables/:code — busca mesa
+v1.get('/tables/:code', (req, res) => {
   const { code } = req.params;
 
   if (code.length !== 4) {
@@ -70,8 +84,10 @@ app.get('/api/tables/:code', (req, res) => {
   res.json(table);
 });
 
-// POST /api/tables/:code/participants — adiciona participante
-app.post('/api/tables/:code/participants', (req, res) => {
+// ── Participants ──────────────────────────────────────────────────────────────
+
+// POST /tables/:code/participants — adiciona participante
+v1.post('/tables/:code/participants', (req, res) => {
   const { code } = req.params;
   const body = req.body as AddParticipantRequest;
 
@@ -79,7 +95,6 @@ app.post('/api/tables/:code/participants', (req, res) => {
     res.status(400).json({ error: 'INVALID_NAME', message: 'Nome é obrigatório' });
     return;
   }
-
   if (!tableService.getTable(code)) {
     res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
     return;
@@ -91,14 +106,12 @@ app.post('/api/tables/:code/participants', (req, res) => {
     return;
   }
 
-  // Retorna a mesa atualizada (padrão da frontend)
-  const table = tableService.getTable(code)!;
   broadcast(code);
-  res.status(201).json(table);
+  res.status(201).json(tableService.getTable(code));
 });
 
-// POST /api/tables/:code/participants/:participantId/claim — reivindica assento
-app.post('/api/tables/:code/participants/:participantId/claim', (req, res) => {
+// POST /tables/:code/participants/:participantId/claim — reivindica assento
+v1.post('/tables/:code/participants/:participantId/claim', (req, res) => {
   const { code, participantId } = req.params;
 
   const table = tableService.getTable(code);
@@ -122,8 +135,10 @@ app.post('/api/tables/:code/participants/:participantId/claim', (req, res) => {
   res.json(tableService.getTable(code));
 });
 
-// POST /api/tables/:code/items — adiciona item
-app.post('/api/tables/:code/items', (req, res) => {
+// ── Items ─────────────────────────────────────────────────────────────────────
+
+// POST /tables/:code/items — adiciona item
+v1.post('/tables/:code/items', (req, res) => {
   const { code } = req.params;
   const body = req.body as AddItemRequest;
 
@@ -143,7 +158,6 @@ app.post('/api/tables/:code/items', (req, res) => {
     res.status(400).json({ error: 'INVALID_CONSUMERS', message: 'Selecione pelo menos uma pessoa' });
     return;
   }
-
   if (!tableService.getTable(code)) {
     res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
     return;
@@ -159,8 +173,8 @@ app.post('/api/tables/:code/items', (req, res) => {
   res.status(201).json(tableService.getTable(code));
 });
 
-// DELETE /api/tables/:code/items/:itemId — remove item
-app.delete('/api/tables/:code/items/:itemId', (req, res) => {
+// DELETE /tables/:code/items/:itemId — remove item
+v1.delete('/tables/:code/items/:itemId', (req, res) => {
   const { code, itemId } = req.params;
 
   if (!tableService.getTable(code)) {
@@ -178,8 +192,10 @@ app.delete('/api/tables/:code/items/:itemId', (req, res) => {
   res.status(204).send();
 });
 
-// PATCH /api/tables/:code/service-fee — toggle taxa de serviço
-app.patch('/api/tables/:code/service-fee', (req, res) => {
+// ── Service Fee ───────────────────────────────────────────────────────────────
+
+// PATCH /tables/:code/service-fee — toggle taxa de serviço
+v1.patch('/tables/:code/service-fee', (req, res) => {
   const { code } = req.params;
   const body = req.body as UpdateServiceFeeRequest;
 
@@ -198,8 +214,10 @@ app.patch('/api/tables/:code/service-fee', (req, res) => {
   res.json(table);
 });
 
-// ─── Socket.IO ───────────────────────────────────────────────────────────────
+// ─── Monta router v1 ─────────────────────────────────────────────────────────
+app.use('/api/v1', v1);
 
+// ─── Socket.IO ───────────────────────────────────────────────────────────────
 io.on('connection', socket => {
   console.log(`[socket] conectado: ${socket.id}`);
 
@@ -207,7 +225,6 @@ io.on('connection', socket => {
     const upper = code.toUpperCase();
     socket.join(upper);
 
-    // Envia estado atual imediatamente ao entrar
     const table = tableService.getTable(upper);
     if (table) {
       const summary = tableService.buildSummary(table);
@@ -225,8 +242,8 @@ io.on('connection', socket => {
 });
 
 // ─── Start ───────────────────────────────────────────────────────────────────
-
 const PORT = process.env['PORT'] ?? 3000;
 httpServer.listen(PORT, () => {
-  console.log(`🚀 SplitMate API rodando em http://localhost:${PORT}`);
+  console.log(`🚀 SplitMate API  →  http://localhost:${PORT}`);
+  console.log(`📚 Swagger Docs   →  http://localhost:${PORT}/api/docs`);
 });
