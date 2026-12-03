@@ -178,6 +178,7 @@ v1.delete('/tables/:code/participants/:participantId', (req, res) => {
   }
 
   tableService.removeParticipant(code, participantId);
+  io.to(code.toUpperCase()).emit('participantRemoved', { participantId });
   broadcast(code);
   res.json(tableService.getTable(code));
 });
