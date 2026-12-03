@@ -194,6 +194,35 @@ v1.post('/tables/:code/items', (req, res) => {
   res.status(201).json(tableService.getTable(code));
 });
 
+// PATCH /tables/:code/items/:itemId — edita item
+v1.patch('/tables/:code/items/:itemId', (req, res) => {
+  const { code, itemId } = req.params;
+  const { name, priceCents, quantity, consumedByIds } = req.body;
+
+  if (priceCents !== undefined && (typeof priceCents !== 'number' || priceCents <= 0)) {
+    res.status(400).json({ error: 'INVALID_PRICE', message: 'Valor deve ser maior que zero' });
+    return;
+  }
+  if (quantity !== undefined && (typeof quantity !== 'number' || quantity < 1)) {
+    res.status(400).json({ error: 'INVALID_QUANTITY', message: 'Quantidade deve ser pelo menos 1' });
+    return;
+  }
+
+  if (!tableService.getTable(code)) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const item = tableService.updateItem(code, itemId, { name, priceCents, quantity, consumedByIds });
+  if (!item) {
+    res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Item não encontrado' });
+    return;
+  }
+
+  broadcast(code);
+  res.json(item);
+});
+
 // DELETE /tables/:code/items/:itemId — remove item
 v1.delete('/tables/:code/items/:itemId', (req, res) => {
   const { code, itemId } = req.params;

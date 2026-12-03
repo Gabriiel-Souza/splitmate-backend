@@ -112,6 +112,25 @@ export function removeItem(code: string, itemId: string): boolean {
   return true;
 }
 
+export function updateItem(
+  code: string,
+  itemId: string,
+  updates: Partial<{ name: string; priceCents: number; quantity: number; consumedByIds: string[] }>
+): Item | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+
+  const item = table.items.find(i => i.id === itemId);
+  if (!item) return null;
+
+  if (updates.name        !== undefined) item.name          = updates.name.trim();
+  if (updates.priceCents  !== undefined) item.priceCents    = updates.priceCents;
+  if (updates.quantity    !== undefined) item.quantity      = updates.quantity;
+  if (updates.consumedByIds !== undefined) item.consumedByIds = updates.consumedByIds;
+
+  return item;
+}
+
 export function updateServiceFee(code: string, enabled: boolean): Table | null {
   const table = tables.get(code.toUpperCase());
   if (!table) return null;
