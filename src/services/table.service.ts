@@ -21,12 +21,14 @@ export function createTable(req: CreateTableRequest): Table {
     id: randomUUID(),
     name: req.creatorName.trim(),
     claimed: true,
+    isHost: true,
+    hasPaid: false,
   };
 
   const friends: Participant[] = (req.friends ?? [])
     .map(name => name.trim())
     .filter(Boolean)
-    .map(name => ({ id: randomUUID(), name, claimed: false }));
+    .map(name => ({ id: randomUUID(), name, claimed: false, isHost: false, hasPaid: false }));
 
   const table: Table = {
     id: randomUUID(),
@@ -37,6 +39,8 @@ export function createTable(req: CreateTableRequest): Table {
     participants: [host, ...friends],
     items: [],
     createdAt: new Date(),
+    isClosed: false,
+    isSessionEnded: false,
   };
 
   tables.set(code, table);
@@ -49,16 +53,16 @@ export function getTable(code: string): Table | undefined {
 
 export function addParticipant(code: string, name: string, claimed = true): Participant | null {
   const table = tables.get(code.toUpperCase());
-  if (!table) return null;
+  if (!table || table.isClosed || table.isSessionEnded) return null;
 
-  const participant: Participant = { id: randomUUID(), name: name.trim(), claimed };
+  const participant: Participant = { id: randomUUID(), name: name.trim(), claimed, isHost: false, hasPaid: false };
   table.participants.push(participant);
   return participant;
 }
 
 export function claimSeat(code: string, participantId: string): Participant | null {
   const table = tables.get(code.toUpperCase());
-  if (!table) return null;
+  if (!table || table.isSessionEnded) return null;
 
   const participant = table.participants.find(p => p.id === participantId);
   if (!participant || participant.claimed) return null;
@@ -114,6 +118,74 @@ export function updateServiceFee(code: string, enabled: boolean): Table | null {
 
   table.serviceFeeEnabled = enabled;
   return table;
+}
+
+/** Encerra a sessão da mesa permanentemente */
+export function endTableSession(code: string): Table | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+  table.isSessionEnded = true;
+  if (!table.isClosed) {
+    table.isClosed = true;
+    table.closedAt = new Date();
+  }
+  return table;
+}
+
+/** Fecha a mesa para todos — emite tableClosed no servidor */
+export function closeTable(code: string): Table | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table || table.isClosed) return null;
+  table.isClosed = true;
+  table.closedAt = new Date();
+  return table;
+}
+
+/** Reabre a mesa (host desfaz o fechamento) */
+export function reopenTable(code: string): Table | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table || !table.isClosed) return null;
+
+  table.isClosed = false;
+  table.closedAt = undefined;
+
+  // Remove o status de pago do host ao reabrir
+  const host = table.participants.find(p => p.isHost);
+  if (host) host.hasPaid = false;
+
+  return table;
+}
+
+/** Transfere o papel de host para outro participante */
+export function transferHost(code: string, newHostId: string): Table | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+
+  const newHost = table.participants.find(p => p.id === newHostId);
+  if (!newHost || !newHost.claimed) return null;
+
+  table.participants.forEach(p => { p.isHost = false; });
+  newHost.isHost = true;
+  return table;
+}
+
+/** Marca o participante como pago */
+export function payParticipant(code: string, participantId: string): Participant | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant) return null;
+  participant.hasPaid = true;
+  return participant;
+}
+
+export function unpayParticipant(code: string, participantId: string): Participant | null {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return null;
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant) return null;
+  participant.hasPaid = false;
+  return participant;
 }
 
 // ─── Cálculos ─────────────────────────────────────────────────────────────────
@@ -173,6 +245,7 @@ export function buildSummary(table: Table): TableSummary {
       serviceFeeCents: participant.claimed ? feePerPerson : 0,
       totalCents,
       consumedItems,
+      hasPaid: participant.hasPaid,
     };
   });
 

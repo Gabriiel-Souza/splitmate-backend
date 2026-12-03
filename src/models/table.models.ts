@@ -6,7 +6,9 @@
 export interface Participant {
   id: string;
   name: string;
-  claimed: boolean; // true = entrou na mesa | false = aguardando
+  claimed: boolean;
+  isHost: boolean;
+  hasPaid: boolean; // true quando o participante sinalizou que pagou sua parte
 }
 
 export interface Item {
@@ -19,15 +21,18 @@ export interface Item {
 
 export interface Table {
   id: string;
-  code: string;             // 4 chars alfanuméricos: "B4K9"
+  code: string;
   venueName: string;
   venuePhoto?: string;
   serviceFeeEnabled: boolean;
-  serviceFeePercent: number; // padrão: 10
-  couvertCents?: number;     // valor por pessoa em centavos
+  serviceFeePercent: number;
+  couvertCents?: number;
   participants: Participant[];
   items: Item[];
   createdAt: Date;
+  isClosed: boolean;
+  isSessionEnded: boolean;
+  closedAt?: Date;
 }
 
 // ─── Payload do socket tableUpdated ──────────────────────────────────────────
@@ -46,6 +51,7 @@ export interface ParticipantSummary {
   serviceFeeCents: number;
   totalCents: number;
   consumedItems: ConsumedItemDetail[];
+  hasPaid: boolean;
 }
 
 export interface TableSummary {
@@ -85,6 +91,10 @@ export interface AddItemRequest {
 
 export interface UpdateServiceFeeRequest {
   enabled: boolean;
+}
+
+export interface TransferHostRequest {
+  newHostId: string;
 }
 
 // ─── Error response ───────────────────────────────────────────────────────────

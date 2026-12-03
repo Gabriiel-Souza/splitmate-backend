@@ -235,6 +235,141 @@ v1.patch('/tables/:code/service-fee', (req, res) => {
   res.json(table);
 });
 
+// POST /tables/:code/end-session — host encerra a sessão permanentemente
+v1.post('/tables/:code/end-session', (req, res) => {
+  const { code } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const ended = tableService.endTableSession(code);
+  if (!ended) {
+    res.status(500).json({ error: 'END_SESSION_FAILED', message: 'Erro ao encerrar sessão' });
+    return;
+  }
+
+  broadcast(code); // tableUpdated com isSessionEnded: true para todos os clientes
+  res.json(ended);
+});
+
+// POST /tables/:code/close — host fecha a mesa para todos
+v1.post('/tables/:code/close', (req, res) => {
+  const { code } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+  if (table.isClosed) {
+    res.status(409).json({ error: 'TABLE_ALREADY_CLOSED', message: 'Mesa já foi encerrada' });
+    return;
+  }
+
+  const closed = tableService.closeTable(code);
+  if (!closed) {
+    res.status(500).json({ error: 'CLOSE_FAILED', message: 'Erro ao encerrar a mesa' });
+    return;
+  }
+
+  // Notifica todos os clientes para ir ao resumo
+  const summary = tableService.buildSummary(closed);
+  io.to(code.toUpperCase()).emit('tableClosed', { table: closed, summary });
+  res.json(closed);
+});
+
+// POST /tables/:code/reopen — host reabre a mesa
+v1.post('/tables/:code/reopen', (req, res) => {
+  const { code } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+  if (!table.isClosed) {
+    res.status(409).json({ error: 'TABLE_NOT_CLOSED', message: 'Mesa não está fechada' });
+    return;
+  }
+
+  const reopened = tableService.reopenTable(code);
+  if (!reopened) {
+    res.status(500).json({ error: 'REOPEN_FAILED', message: 'Erro ao reabrir a mesa' });
+    return;
+  }
+
+  const summary = tableService.buildSummary(reopened);
+  io.to(code.toUpperCase()).emit('tableReopened', { table: reopened, summary });
+  res.json(reopened);
+});
+
+// POST /tables/:code/participants/:participantId/pay — marca participante como pago
+v1.post('/tables/:code/participants/:participantId/pay', (req, res) => {
+  const { code, participantId } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const participant = tableService.payParticipant(code, participantId);
+  if (!participant) {
+    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
+    return;
+  }
+
+  broadcast(code);
+  res.json(participant);
+});
+
+// DELETE /tables/:code/participants/:participantId/pay — desfaz pagamento
+v1.delete('/tables/:code/participants/:participantId/pay', (req, res) => {
+  const { code, participantId } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const participant = tableService.unpayParticipant(code, participantId);
+  if (!participant) {
+    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
+    return;
+  }
+
+  broadcast(code);
+  res.json(participant);
+});
+v1.patch('/tables/:code/host', (req, res) => {
+  const { code } = req.params;
+  const { newHostId } = req.body as { newHostId: string };
+
+  if (!newHostId) {
+    res.status(400).json({ error: 'INVALID_HOST', message: 'ID do novo anfitrião é obrigatório' });
+    return;
+  }
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const updated = tableService.transferHost(code, newHostId);
+  if (!updated) {
+    res.status(400).json({ error: 'TRANSFER_FAILED', message: 'Participante inválido ou não está na mesa' });
+    return;
+  }
+
+  broadcast(code);
+  res.json(updated);
+});
+
 // ─── Monta router v1 ─────────────────────────────────────────────────────────
 app.use('/api/v1', v1);
 
