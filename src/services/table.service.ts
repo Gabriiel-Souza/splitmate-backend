@@ -82,6 +82,24 @@ export function unclaimSeat(code: string, participantId: string): Participant | 
   return participant;
 }
 
+export function removeParticipant(code: string, participantId: string): boolean {
+  const table = tables.get(code.toUpperCase());
+  if (!table) return false;
+
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant || participant.isHost) return false;
+
+  // Remove o participante da lista
+  table.participants = table.participants.filter(p => p.id !== participantId);
+
+  // Remove o participante de todos os itens
+  table.items.forEach(item => {
+    item.consumedByIds = item.consumedByIds.filter(id => id !== participantId);
+  });
+
+  return true;
+}
+
 export function addItem(code: string, req: AddItemRequest): Item | null {
   const table = tables.get(code.toUpperCase());
   if (!table) return null;

@@ -156,6 +156,32 @@ v1.post('/tables/:code/participants/:participantId/unclaim', (req, res) => {
   res.json(tableService.getTable(code));
 });
 
+// DELETE /tables/:code/participants/:participantId — remove participante da mesa
+v1.delete('/tables/:code/participants/:participantId', (req, res) => {
+  const { code, participantId } = req.params;
+
+  const table = tableService.getTable(code);
+  if (!table) {
+    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
+    return;
+  }
+
+  const participant = table.participants.find(p => p.id === participantId);
+  if (!participant) {
+    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
+    return;
+  }
+
+  if (participant.isHost) {
+    res.status(400).json({ error: 'CANNOT_REMOVE_HOST', message: 'O anfitrião não pode ser removido' });
+    return;
+  }
+
+  tableService.removeParticipant(code, participantId);
+  broadcast(code);
+  res.json(tableService.getTable(code));
+});
+
 // ── Items ─────────────────────────────────────────────────────────────────────
 
 // POST /tables/:code/items — adiciona item
