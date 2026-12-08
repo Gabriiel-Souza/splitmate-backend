@@ -5,7 +5,9 @@ import {
   ConsumedItemDetail, CreateTableRequest, AddItemRequest, AddParticipantRequest,
 } from '../models/table.models.js';
 
-const prisma = new PrismaClient();
+const prisma = new PrismaClient({
+  log: ['error', 'warn'],
+});
 
 // ─── Paleta de cores ──────────────────────────────────────────────────────────
 

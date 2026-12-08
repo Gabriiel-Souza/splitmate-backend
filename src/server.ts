@@ -3,12 +3,15 @@ import cors from 'cors';
 import { createServer } from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import swaggerUi from 'swagger-ui-express';
+import { PrismaClient } from '@prisma/client';
 import * as tableService from './services/table.service.js';
 import {
   CreateTableRequest, AddParticipantRequest,
   AddItemRequest, UpdateServiceFeeRequest,
 } from './models/table.models.js';
 import { swaggerSpec } from './swagger.js';
+
+const prisma = new PrismaClient();
 
 const app = express();
 const httpServer = createServer(app);
@@ -46,11 +49,16 @@ v1.get('/health', (_req, res) => {
 // ─── Tables ───────────────────────────────────────────────────────────────────
 
 v1.post('/tables', async (req, res) => {
-  const body = req.body as CreateTableRequest;
-  if (!body.venueName?.trim()) { res.status(400).json({ error: 'INVALID_VENUE', message: 'Nome do local é obrigatório' }); return; }
-  if (!body.creatorName?.trim()) { res.status(400).json({ error: 'INVALID_CREATOR', message: 'Nome do criador é obrigatório' }); return; }
-  const table = await tableService.createTable(body);
-  res.status(201).json(table);
+  try {
+    const body = req.body as CreateTableRequest;
+    if (!body.venueName?.trim()) { res.status(400).json({ error: 'INVALID_VENUE', message: 'Nome do local é obrigatório' }); return; }
+    if (!body.creatorName?.trim()) { res.status(400).json({ error: 'INVALID_CREATOR', message: 'Nome do criador é obrigatório' }); return; }
+    const table = await tableService.createTable(body);
+    res.status(201).json(table);
+  } catch (err) {
+    console.error('POST /tables error:', err);
+    res.status(500).json({ error: 'SERVER_ERROR', message: String(err) });
+  }
 });
 
 v1.get('/tables/:code', async (req, res) => {
@@ -220,7 +228,13 @@ io.on('connection', socket => {
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 const PORT = process.env['PORT'] ?? 3000;
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, async () => {
+  try {
+    await prisma.$connect();
+    console.log('✅ Prisma conectado ao banco de dados');
+  } catch (err) {
+    console.error('❌ Erro ao conectar ao banco:', err);
+  }
   console.log(`🚀 SplitMate API  →  http://localhost:${PORT}`);
   console.log(`📚 Swagger Docs   →  http://localhost:${PORT}/api/docs`);
 });
