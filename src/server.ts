@@ -100,7 +100,7 @@ v1.post('/tables/:code/participants', (req, res) => {
     return;
   }
 
-  const participant = tableService.addParticipant(code, body.name, body.claimed ?? true);
+  const participant = tableService.addParticipant(code, body.name, body.claimed ?? true, body.color);
   if (!participant) {
     res.status(500).json({ error: 'ADD_PARTICIPANT_FAILED', message: 'Erro ao adicionar participante' });
     return;
@@ -130,7 +130,7 @@ v1.post('/tables/:code/participants/:participantId/claim', (req, res) => {
     return;
   }
 
-  tableService.claimSeat(code, participantId);
+  tableService.claimSeat(code, participantId, req.body?.color);
   broadcast(code);
   res.json(tableService.getTable(code));
 });

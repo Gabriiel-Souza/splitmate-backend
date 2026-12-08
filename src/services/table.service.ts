@@ -23,12 +23,13 @@ export function createTable(req: CreateTableRequest): Table {
     claimed: true,
     isHost: true,
     hasPaid: false,
+    color: COLOR_PALETTE[0],
   };
 
   const friends: Participant[] = (req.friends ?? [])
     .map(name => name.trim())
     .filter(Boolean)
-    .map(name => ({ id: randomUUID(), name, claimed: false, isHost: false, hasPaid: false }));
+    .map((name, i) => ({ id: randomUUID(), name, claimed: false, isHost: false, hasPaid: false, color: COLOR_PALETTE[(i + 1) % COLOR_PALETTE.length] }));
 
   const table: Table = {
     id: randomUUID(),
@@ -51,16 +52,17 @@ export function getTable(code: string): Table | undefined {
   return tables.get(code.toUpperCase());
 }
 
-export function addParticipant(code: string, name: string, claimed = true): Participant | null {
+export function addParticipant(code: string, name: string, claimed = true, color?: string): Participant | null {
   const table = tables.get(code.toUpperCase());
   if (!table || table.isClosed || table.isSessionEnded) return null;
 
-  const participant: Participant = { id: randomUUID(), name: name.trim(), claimed, isHost: false, hasPaid: false };
+  const resolvedColor = resolveColor(table, color);
+  const participant: Participant = { id: randomUUID(), name: name.trim(), claimed, isHost: false, hasPaid: false, color: resolvedColor };
   table.participants.push(participant);
   return participant;
 }
 
-export function claimSeat(code: string, participantId: string): Participant | null {
+export function claimSeat(code: string, participantId: string, color?: string): Participant | null {
   const table = tables.get(code.toUpperCase());
   if (!table || table.isSessionEnded) return null;
 
@@ -68,7 +70,32 @@ export function claimSeat(code: string, participantId: string): Participant | nu
   if (!participant || participant.claimed) return null;
 
   participant.claimed = true;
+  if (color) {
+    participant.color = resolveColor(table, color, participantId);
+  }
   return participant;
+}
+
+const COLOR_PALETTE = [
+  '#817CF7','#52D56A','#c92d28','#EBE260','#60B4EB','#EB8C60',
+  '#F472B6','#34D399','#F59E0B','#6366F1','#EC4899','#10B981',
+  '#8B5CF6','#EF4444','#3B82F6','#F97316','#A78BFA','#22D3EE',
+  '#84CC16','#E879F9',
+];
+
+function getNextAvailableColor(usedColors: Set<string>): string {
+  for (const color of COLOR_PALETTE) {
+    if (!usedColors.has(color)) return color;
+  }
+  return COLOR_PALETTE[usedColors.size % COLOR_PALETTE.length];
+}
+
+function resolveColor(table: Table, requestedColor?: string, excludeId?: string): string {
+  const usedColors = new Set(
+    table.participants.filter(p => p.id !== excludeId).map(p => p.color)
+  );
+  if (requestedColor && !usedColors.has(requestedColor)) return requestedColor;
+  return getNextAvailableColor(usedColors);
 }
 
 export function unclaimSeat(code: string, participantId: string): Participant | null {

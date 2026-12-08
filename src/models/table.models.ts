@@ -8,7 +8,8 @@ export interface Participant {
   name: string;
   claimed: boolean;
   isHost: boolean;
-  hasPaid: boolean; // true quando o participante sinalizou que pagou sua parte
+  hasPaid: boolean;
+  color: string; // hex, ex: "#817CF7"
 }
 
 export interface Item {
@@ -79,7 +80,8 @@ export interface CreateTableRequest {
 
 export interface AddParticipantRequest {
   name: string;
-  claimed?: boolean;        // padrão: true
+  claimed?: boolean;
+  color?: string;
 }
 
 export interface AddItemRequest {
