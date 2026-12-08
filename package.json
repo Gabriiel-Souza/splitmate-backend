@@ -4,7 +4,7 @@
   "description": "SplitMate API — divisão de comandas em tempo real",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "tsx watch --env-file=.env src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
     "postinstall": "prisma generate"
