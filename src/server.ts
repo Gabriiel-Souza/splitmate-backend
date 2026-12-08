@@ -20,424 +20,193 @@ const io = new SocketIOServer(httpServer, {
 app.use(cors());
 app.use(express.json());
 
-// ─── Swagger UI ───────────────────────────────────────────────────────────────
 app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
   customSiteTitle: 'SplitMate API Docs',
   customCss: '.swagger-ui .topbar { background-color: #5852F2; }',
 }));
 
-// Redireciona /api para /api/docs por conveniência
 app.get('/api', (_req, res) => res.redirect('/api/docs'));
 
-// ─── Router v1 ────────────────────────────────────────────────────────────────
 const v1 = express.Router();
 
-// ─── Helper: broadcast após cada mutação ─────────────────────────────────────
-function broadcast(code: string): void {
+// ─── Broadcast helper (async) ─────────────────────────────────────────────────
+async function broadcast(code: string): Promise<void> {
   const upper = code.toUpperCase();
-  const table = tableService.getTable(upper);
+  const table = await tableService.getTable(upper);
   if (!table) return;
-
   const summary = tableService.buildSummary(table);
   io.to(upper).emit('tableUpdated', { table, summary });
 }
 
-// ── Health ────────────────────────────────────────────────────────────────────
+// ─── Health ───────────────────────────────────────────────────────────────────
 v1.get('/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() });
 });
 
-// ── Tables ────────────────────────────────────────────────────────────────────
+// ─── Tables ───────────────────────────────────────────────────────────────────
 
-// POST /tables — cria mesa
-v1.post('/tables', (req, res) => {
+v1.post('/tables', async (req, res) => {
   const body = req.body as CreateTableRequest;
-
-  if (!body.venueName?.trim()) {
-    res.status(400).json({ error: 'INVALID_VENUE_NAME', message: 'Nome do estabelecimento é obrigatório' });
-    return;
-  }
-  if (!body.creatorName?.trim()) {
-    res.status(400).json({ error: 'INVALID_CREATOR_NAME', message: 'Seu nome é obrigatório' });
-    return;
-  }
-
-  const table = tableService.createTable(body);
+  if (!body.venueName?.trim()) { res.status(400).json({ error: 'INVALID_VENUE', message: 'Nome do local é obrigatório' }); return; }
+  if (!body.creatorName?.trim()) { res.status(400).json({ error: 'INVALID_CREATOR', message: 'Nome do criador é obrigatório' }); return; }
+  const table = await tableService.createTable(body);
   res.status(201).json(table);
 });
 
-// GET /tables/:code — busca mesa
-v1.get('/tables/:code', (req, res) => {
-  const { code } = req.params;
-
-  if (code.length !== 4) {
-    res.status(400).json({ error: 'INVALID_CODE', message: 'Código deve ter 4 caracteres' });
-    return;
-  }
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
+v1.get('/tables/:code', async (req, res) => {
+  const table = await tableService.getTable(req.params.code);
+  if (!table) { res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' }); return; }
   res.json(table);
 });
 
-// ── Participants ──────────────────────────────────────────────────────────────
+// ─── Participants ─────────────────────────────────────────────────────────────
 
-// POST /tables/:code/participants — adiciona participante
-v1.post('/tables/:code/participants', (req, res) => {
+v1.post('/tables/:code/participants', async (req, res) => {
   const { code } = req.params;
   const body = req.body as AddParticipantRequest;
+  if (!body.name?.trim()) { res.status(400).json({ error: 'INVALID_NAME', message: 'Nome é obrigatório' }); return; }
 
-  if (!body.name?.trim()) {
-    res.status(400).json({ error: 'INVALID_NAME', message: 'Nome é obrigatório' });
-    return;
-  }
-  if (!tableService.getTable(code)) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
+  const participant = await tableService.addParticipant(code, body.name, body.claimed ?? true, body.color);
+  if (!participant) { res.status(400).json({ error: 'ADD_PARTICIPANT_FAILED', message: 'Erro ao adicionar participante' }); return; }
 
-  const participant = tableService.addParticipant(code, body.name, body.claimed ?? true, body.color);
-  if (!participant) {
-    res.status(500).json({ error: 'ADD_PARTICIPANT_FAILED', message: 'Erro ao adicionar participante' });
-    return;
-  }
-
-  broadcast(code);
-  res.status(201).json(tableService.getTable(code));
+  await broadcast(code);
+  res.status(201).json(await tableService.getTable(code));
 });
 
-// POST /tables/:code/participants/:participantId/claim — reivindica assento
-v1.post('/tables/:code/participants/:participantId/claim', (req, res) => {
+v1.post('/tables/:code/participants/:participantId/claim', async (req, res) => {
   const { code, participantId } = req.params;
+  const table = await tableService.getTable(code);
+  if (!table) { res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' }); return; }
 
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
+  const existing = table.participants.find(p => p.id === participantId);
+  if (!existing) { res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND' }); return; }
+  if (existing.claimed) { res.status(409).json({ error: 'ALREADY_CLAIMED' }); return; }
 
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) {
-    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
-    return;
-  }
-  if (participant.claimed) {
-    res.status(409).json({ error: 'ALREADY_CLAIMED', message: 'Este assento já foi reivindicado' });
-    return;
-  }
-
-  tableService.claimSeat(code, participantId, req.body?.color);
-  broadcast(code);
-  res.json(tableService.getTable(code));
+  await tableService.claimSeat(code, participantId, req.body?.color);
+  await broadcast(code);
+  res.json(await tableService.getTable(code));
 });
 
-// POST /tables/:code/participants/:participantId/unclaim — desfaz reivindicação
-v1.post('/tables/:code/participants/:participantId/unclaim', (req, res) => {
+v1.post('/tables/:code/participants/:participantId/unclaim', async (req, res) => {
   const { code, participantId } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) {
-    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
-    return;
-  }
-
-  tableService.unclaimSeat(code, participantId);
-  broadcast(code);
-  res.json(tableService.getTable(code));
+  const result = await tableService.unclaimSeat(code, participantId);
+  if (!result) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
+  res.json(await tableService.getTable(code));
 });
 
-// DELETE /tables/:code/participants/:participantId — remove participante da mesa
-v1.delete('/tables/:code/participants/:participantId', (req, res) => {
+v1.delete('/tables/:code/participants/:participantId', async (req, res) => {
   const { code, participantId } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) {
-    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
-    return;
-  }
-
-  if (participant.isHost) {
-    res.status(400).json({ error: 'CANNOT_REMOVE_HOST', message: 'O anfitrião não pode ser removido' });
-    return;
-  }
-
-  tableService.removeParticipant(code, participantId);
+  const success = await tableService.removeParticipant(code, participantId);
+  if (!success) { res.status(400).json({ error: 'CANNOT_REMOVE' }); return; }
   io.to(code.toUpperCase()).emit('participantRemoved', { participantId });
-  broadcast(code);
-  res.json(tableService.getTable(code));
+  await broadcast(code);
+  res.json(await tableService.getTable(code));
 });
 
-// ── Items ─────────────────────────────────────────────────────────────────────
+v1.post('/tables/:code/participants/:participantId/pay', async (req, res) => {
+  const { code, participantId } = req.params;
+  const p = await tableService.payParticipant(code, participantId);
+  if (!p) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
+  res.json(p);
+});
 
-// POST /tables/:code/items — adiciona item
-v1.post('/tables/:code/items', (req, res) => {
+v1.delete('/tables/:code/participants/:participantId/pay', async (req, res) => {
+  const { code, participantId } = req.params;
+  const p = await tableService.unpayParticipant(code, participantId);
+  if (!p) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
+  res.json(p);
+});
+
+// ─── Items ────────────────────────────────────────────────────────────────────
+
+v1.post('/tables/:code/items', async (req, res) => {
   const { code } = req.params;
   const body = req.body as AddItemRequest;
+  if (!body.name?.trim()) { res.status(400).json({ error: 'INVALID_ITEM_NAME' }); return; }
+  if (typeof body.priceCents !== 'number' || body.priceCents <= 0) { res.status(400).json({ error: 'INVALID_PRICE' }); return; }
+  if (typeof body.quantity !== 'number' || body.quantity < 1) { res.status(400).json({ error: 'INVALID_QUANTITY' }); return; }
+  if (!Array.isArray(body.consumedByIds) || body.consumedByIds.length === 0) { res.status(400).json({ error: 'INVALID_CONSUMERS' }); return; }
 
-  if (!body.name?.trim()) {
-    res.status(400).json({ error: 'INVALID_ITEM_NAME', message: 'Nome do item é obrigatório' });
-    return;
-  }
-  if (typeof body.priceCents !== 'number' || body.priceCents <= 0) {
-    res.status(400).json({ error: 'INVALID_PRICE', message: 'Valor deve ser maior que zero' });
-    return;
-  }
-  if (typeof body.quantity !== 'number' || body.quantity < 1) {
-    res.status(400).json({ error: 'INVALID_QUANTITY', message: 'Quantidade deve ser pelo menos 1' });
-    return;
-  }
-  if (!Array.isArray(body.consumedByIds) || body.consumedByIds.length === 0) {
-    res.status(400).json({ error: 'INVALID_CONSUMERS', message: 'Selecione pelo menos uma pessoa' });
-    return;
-  }
-  if (!tableService.getTable(code)) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
+  const item = await tableService.addItem(code, body);
+  if (!item) { res.status(400).json({ error: 'ADD_ITEM_FAILED' }); return; }
 
-  const item = tableService.addItem(code, body);
-  if (!item) {
-    res.status(400).json({ error: 'ADD_ITEM_FAILED', message: 'Participantes inválidos' });
-    return;
-  }
-
-  broadcast(code);
-  res.status(201).json(tableService.getTable(code));
+  await broadcast(code);
+  res.status(201).json(await tableService.getTable(code));
 });
 
-// PATCH /tables/:code/items/:itemId — edita item
-v1.patch('/tables/:code/items/:itemId', (req, res) => {
+v1.patch('/tables/:code/items/:itemId', async (req, res) => {
   const { code, itemId } = req.params;
-  const { name, priceCents, quantity, consumedByIds } = req.body;
-
-  if (priceCents !== undefined && (typeof priceCents !== 'number' || priceCents <= 0)) {
-    res.status(400).json({ error: 'INVALID_PRICE', message: 'Valor deve ser maior que zero' });
-    return;
-  }
-  if (quantity !== undefined && (typeof quantity !== 'number' || quantity < 1)) {
-    res.status(400).json({ error: 'INVALID_QUANTITY', message: 'Quantidade deve ser pelo menos 1' });
-    return;
-  }
-
-  if (!tableService.getTable(code)) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const item = tableService.updateItem(code, itemId, { name, priceCents, quantity, consumedByIds });
-  if (!item) {
-    res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Item não encontrado' });
-    return;
-  }
-
-  broadcast(code);
+  const item = await tableService.updateItem(code, itemId, req.body);
+  if (!item) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
   res.json(item);
 });
 
-// DELETE /tables/:code/items/:itemId — remove item
-v1.delete('/tables/:code/items/:itemId', (req, res) => {
+v1.delete('/tables/:code/items/:itemId', async (req, res) => {
   const { code, itemId } = req.params;
-
-  if (!tableService.getTable(code)) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const removed = tableService.removeItem(code, itemId);
-  if (!removed) {
-    res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Item não encontrado' });
-    return;
-  }
-
-  broadcast(code);
-  res.status(204).send();
+  const success = await tableService.removeItem(code, itemId);
+  if (!success) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
+  res.json(await tableService.getTable(code));
 });
 
-// ── Service Fee ───────────────────────────────────────────────────────────────
+// ─── Table Actions ────────────────────────────────────────────────────────────
 
-// PATCH /tables/:code/service-fee — toggle taxa de serviço
-v1.patch('/tables/:code/service-fee', (req, res) => {
+v1.patch('/tables/:code/service-fee', async (req, res) => {
   const { code } = req.params;
-  const body = req.body as UpdateServiceFeeRequest;
-
-  if (typeof body.enabled !== 'boolean') {
-    res.status(400).json({ error: 'INVALID_VALUE', message: 'Campo "enabled" deve ser boolean' });
-    return;
-  }
-
-  const table = tableService.updateServiceFee(code, body.enabled);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  broadcast(code);
+  const { enabled } = req.body as UpdateServiceFeeRequest;
+  const table = await tableService.toggleServiceFee(code, enabled);
+  if (!table) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
   res.json(table);
 });
 
-// POST /tables/:code/end-session — host encerra a sessão permanentemente
-v1.post('/tables/:code/end-session', (req, res) => {
+v1.post('/tables/:code/close', async (req, res) => {
   const { code } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const ended = tableService.endTableSession(code);
-  if (!ended) {
-    res.status(500).json({ error: 'END_SESSION_FAILED', message: 'Erro ao encerrar sessão' });
-    return;
-  }
-
-  broadcast(code); // tableUpdated com isSessionEnded: true para todos os clientes
-  res.json(ended);
-});
-
-// POST /tables/:code/close — host fecha a mesa para todos
-v1.post('/tables/:code/close', (req, res) => {
-  const { code } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-  if (table.isClosed) {
-    res.status(409).json({ error: 'TABLE_ALREADY_CLOSED', message: 'Mesa já foi encerrada' });
-    return;
-  }
-
-  const closed = tableService.closeTable(code);
-  if (!closed) {
-    res.status(500).json({ error: 'CLOSE_FAILED', message: 'Erro ao encerrar a mesa' });
-    return;
-  }
-
-  // Notifica todos os clientes para ir ao resumo
+  const closed = await tableService.closeTable(code);
+  if (!closed) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
   const summary = tableService.buildSummary(closed);
   io.to(code.toUpperCase()).emit('tableClosed', { table: closed, summary });
   res.json(closed);
 });
 
-// POST /tables/:code/reopen — host reabre a mesa
-v1.post('/tables/:code/reopen', (req, res) => {
+v1.post('/tables/:code/reopen', async (req, res) => {
   const { code } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-  if (!table.isClosed) {
-    res.status(409).json({ error: 'TABLE_NOT_CLOSED', message: 'Mesa não está fechada' });
-    return;
-  }
-
-  const reopened = tableService.reopenTable(code);
-  if (!reopened) {
-    res.status(500).json({ error: 'REOPEN_FAILED', message: 'Erro ao reabrir a mesa' });
-    return;
-  }
-
+  const reopened = await tableService.reopenTable(code);
+  if (!reopened) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
   const summary = tableService.buildSummary(reopened);
   io.to(code.toUpperCase()).emit('tableReopened', { table: reopened, summary });
   res.json(reopened);
 });
 
-// POST /tables/:code/participants/:participantId/pay — marca participante como pago
-v1.post('/tables/:code/participants/:participantId/pay', (req, res) => {
-  const { code, participantId } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const participant = tableService.payParticipant(code, participantId);
-  if (!participant) {
-    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
-    return;
-  }
-
-  broadcast(code);
-  res.json(participant);
-});
-
-// DELETE /tables/:code/participants/:participantId/pay — desfaz pagamento
-v1.delete('/tables/:code/participants/:participantId/pay', (req, res) => {
-  const { code, participantId } = req.params;
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const participant = tableService.unpayParticipant(code, participantId);
-  if (!participant) {
-    res.status(404).json({ error: 'PARTICIPANT_NOT_FOUND', message: 'Participante não encontrado' });
-    return;
-  }
-
-  broadcast(code);
-  res.json(participant);
-});
-v1.patch('/tables/:code/host', (req, res) => {
+v1.post('/tables/:code/end-session', async (req, res) => {
   const { code } = req.params;
-  const { newHostId } = req.body as { newHostId: string };
-
-  if (!newHostId) {
-    res.status(400).json({ error: 'INVALID_HOST', message: 'ID do novo anfitrião é obrigatório' });
-    return;
-  }
-
-  const table = tableService.getTable(code);
-  if (!table) {
-    res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' });
-    return;
-  }
-
-  const updated = tableService.transferHost(code, newHostId);
-  if (!updated) {
-    res.status(400).json({ error: 'TRANSFER_FAILED', message: 'Participante inválido ou não está na mesa' });
-    return;
-  }
-
-  broadcast(code);
-  res.json(updated);
+  const table = await tableService.endTableSession(code);
+  if (!table) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  await broadcast(code);
+  res.json(table);
 });
 
-// ─── Monta router v1 ─────────────────────────────────────────────────────────
+v1.patch('/tables/:code/host', async (req, res) => {
+  const { code } = req.params;
+  const { newHostId } = req.body;
+  const table = await tableService.transferHost(code, newHostId);
+  if (!table) { res.status(400).json({ error: 'TRANSFER_FAILED' }); return; }
+  await broadcast(code);
+  res.json(table);
+});
+
+// ─── Mount v1 ─────────────────────────────────────────────────────────────────
 app.use('/api/v1', v1);
 
-// ─── Socket.IO ───────────────────────────────────────────────────────────────
+// ─── Socket.IO ────────────────────────────────────────────────────────────────
 io.on('connection', socket => {
-  console.log(`[socket] conectado: ${socket.id}`);
-
-  socket.on('joinTable', (code: string) => {
-    const upper = code.toUpperCase();
-    socket.join(upper);
-
-    const table = tableService.getTable(upper);
+  socket.on('joinTable', async (code: string) => {
+    socket.join(code.toUpperCase());
+    const table = await tableService.getTable(code);
     if (table) {
       const summary = tableService.buildSummary(table);
       socket.emit('tableUpdated', { table, summary });
@@ -447,13 +216,9 @@ io.on('connection', socket => {
   socket.on('leaveTable', (code: string) => {
     socket.leave(code.toUpperCase());
   });
-
-  socket.on('disconnect', () => {
-    console.log(`[socket] desconectado: ${socket.id}`);
-  });
 });
 
-// ─── Start ───────────────────────────────────────────────────────────────────
+// ─── Start ────────────────────────────────────────────────────────────────────
 const PORT = process.env['PORT'] ?? 3000;
 httpServer.listen(PORT, () => {
   console.log(`🚀 SplitMate API  →  http://localhost:${PORT}`);

@@ -1,80 +1,13 @@
+import { PrismaClient } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import {
   Table, Participant, Item, TableSummary, ParticipantSummary,
-  ConsumedItemDetail, CreateTableRequest, AddItemRequest,
+  ConsumedItemDetail, CreateTableRequest, AddItemRequest, AddParticipantRequest,
 } from '../models/table.models.js';
-import { generateUniqueCode } from '../utils/code-generator.js';
 
-/** Armazenamento em memória: code => Table */
-const tables = new Map<string, Table>();
+const prisma = new PrismaClient();
 
-function existingCodes(): Set<string> {
-  return new Set(tables.keys());
-}
-
-// ─── CRUD ─────────────────────────────────────────────────────────────────────
-
-export function createTable(req: CreateTableRequest): Table {
-  const code = generateUniqueCode(existingCodes());
-
-  const host: Participant = {
-    id: randomUUID(),
-    name: req.creatorName.trim(),
-    claimed: true,
-    isHost: true,
-    hasPaid: false,
-    color: COLOR_PALETTE[0],
-  };
-
-  const friends: Participant[] = (req.friends ?? [])
-    .map(name => name.trim())
-    .filter(Boolean)
-    .map((name, i) => ({ id: randomUUID(), name, claimed: false, isHost: false, hasPaid: false, color: COLOR_PALETTE[(i + 1) % COLOR_PALETTE.length] }));
-
-  const table: Table = {
-    id: randomUUID(),
-    code,
-    venueName: req.venueName.trim(),
-    serviceFeeEnabled: false,
-    serviceFeePercent: 10,
-    participants: [host, ...friends],
-    items: [],
-    createdAt: new Date(),
-    isClosed: false,
-    isSessionEnded: false,
-  };
-
-  tables.set(code, table);
-  return table;
-}
-
-export function getTable(code: string): Table | undefined {
-  return tables.get(code.toUpperCase());
-}
-
-export function addParticipant(code: string, name: string, claimed = true, color?: string): Participant | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table || table.isClosed || table.isSessionEnded) return null;
-
-  const resolvedColor = resolveColor(table, color);
-  const participant: Participant = { id: randomUUID(), name: name.trim(), claimed, isHost: false, hasPaid: false, color: resolvedColor };
-  table.participants.push(participant);
-  return participant;
-}
-
-export function claimSeat(code: string, participantId: string, color?: string): Participant | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table || table.isSessionEnded) return null;
-
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant || participant.claimed) return null;
-
-  participant.claimed = true;
-  if (color) {
-    participant.color = resolveColor(table, color, participantId);
-  }
-  return participant;
-}
+// ─── Paleta de cores ──────────────────────────────────────────────────────────
 
 const COLOR_PALETTE = [
   '#817CF7','#52D56A','#c92d28','#EBE260','#60B4EB','#EB8C60',
@@ -90,195 +23,296 @@ function getNextAvailableColor(usedColors: Set<string>): string {
   return COLOR_PALETTE[usedColors.size % COLOR_PALETTE.length];
 }
 
-function resolveColor(table: Table, requestedColor?: string, excludeId?: string): string {
-  const usedColors = new Set(
-    table.participants.filter(p => p.id !== excludeId).map(p => p.color)
-  );
+function resolveColor(usedColors: Set<string>, requestedColor?: string): string {
   if (requestedColor && !usedColors.has(requestedColor)) return requestedColor;
   return getNextAvailableColor(usedColors);
 }
 
-export function unclaimSeat(code: string, participantId: string): Participant | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
+// ─── Mapeadores ───────────────────────────────────────────────────────────────
 
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) return null;
+type PrismaParticipant = {
+  id: string; name: string; claimed: boolean;
+  isHost: boolean; hasPaid: boolean; color: string;
+};
 
-  participant.claimed = false;
-  return participant;
+type PrismaItem = {
+  id: string; name: string; priceCents: number; quantity: number;
+  consumers: { participantId: string }[];
+};
+
+type PrismaTable = {
+  id: string; code: string; venueName: string;
+  serviceFeeEnabled: boolean; isClosed: boolean; isSessionEnded: boolean;
+  closedAt: Date | null; createdAt: Date;
+  participants: PrismaParticipant[];
+  items: PrismaItem[];
+};
+
+function mapParticipant(p: PrismaParticipant): Participant {
+  return { id: p.id, name: p.name, claimed: p.claimed, isHost: p.isHost, hasPaid: p.hasPaid, color: p.color };
 }
 
-export function removeParticipant(code: string, participantId: string): boolean {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return false;
+function mapItem(i: PrismaItem): Item {
+  return { id: i.id, name: i.name, priceCents: i.priceCents, quantity: i.quantity, consumedByIds: i.consumers.map(c => c.participantId) };
+}
 
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant || participant.isHost) return false;
+function mapTable(t: PrismaTable): Table {
+  return {
+    id: t.id,
+    code: t.code,
+    venueName: t.venueName,
+    serviceFeeEnabled: t.serviceFeeEnabled,
+    serviceFeePercent: 10,
+    isClosed: t.isClosed,
+    isSessionEnded: t.isSessionEnded,
+    closedAt: t.closedAt ?? undefined,
+    createdAt: t.createdAt,
+    participants: t.participants.map(mapParticipant),
+    items: t.items.map(mapItem),
+  };
+}
 
-  // Remove o participante da lista
-  table.participants = table.participants.filter(p => p.id !== participantId);
+const tableInclude = {
+  participants: true,
+  items: { include: { consumers: { select: { participantId: true } } } },
+} as const;
 
-  // Remove o participante de todos os itens
-  table.items.forEach(item => {
-    item.consumedByIds = item.consumedByIds.filter(id => id !== participantId);
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
+export async function getTable(code: string): Promise<Table | null> {
+  const row = await prisma.table.findUnique({
+    where: { code: code.toUpperCase() },
+    include: tableInclude,
+  });
+  return row ? mapTable(row as PrismaTable) : null;
+}
+
+// ─── CRUD ─────────────────────────────────────────────────────────────────────
+
+export async function createTable(req: CreateTableRequest): Promise<Table> {
+  const code = await generateUniqueCode();
+
+  const friends = (req.friends ?? []).map(n => n.trim()).filter(Boolean);
+  const usedColors = new Set<string>();
+
+  const hostColor = resolveColor(usedColors);
+  usedColors.add(hostColor);
+
+  const friendData = friends.map(name => {
+    const color = resolveColor(usedColors);
+    usedColors.add(color);
+    return { id: randomUUID(), name, claimed: false, isHost: false, hasPaid: false, color };
   });
 
+  const row = await prisma.table.create({
+    data: {
+      code,
+      venueName: req.venueName.trim(),
+      participants: {
+        create: [
+          { id: randomUUID(), name: req.creatorName.trim(), claimed: true, isHost: true, hasPaid: false, color: hostColor },
+          ...friendData,
+        ],
+      },
+    },
+    include: tableInclude,
+  });
+
+  return mapTable(row as PrismaTable);
+}
+
+async function generateUniqueCode(): Promise<string> {
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+    const existing = await prisma.table.findUnique({ where: { code } });
+    if (!existing) return code;
+  }
+  throw new Error('Could not generate unique code');
+}
+
+export async function addParticipant(code: string, name: string, claimed = true, color?: string): Promise<Participant | null> {
+  const table = await prisma.table.findUnique({
+    where: { code: code.toUpperCase() },
+    include: { participants: { select: { color: true } } },
+  });
+  if (!table || table.isClosed || table.isSessionEnded) return null;
+
+  const usedColors = new Set(table.participants.map((p: any) => p.color));
+  const resolvedColor = resolveColor(usedColors, color);
+
+  const p = await prisma.participant.create({
+    data: { id: randomUUID(), tableCode: code.toUpperCase(), name: name.trim(), claimed, isHost: false, hasPaid: false, color: resolvedColor },
+  });
+  return mapParticipant(p);
+}
+
+export async function claimSeat(code: string, participantId: string, color?: string): Promise<Participant | null> {
+  const table = await prisma.table.findUnique({
+    where: { code: code.toUpperCase() },
+    include: { participants: { select: { id: true, claimed: true, color: true } } },
+  });
+  if (!table || table.isSessionEnded) return null;
+
+  const existing = (table.participants as any[]).find(p => p.id === participantId);
+  if (!existing || existing.claimed) return null;
+
+  const usedColors = new Set((table.participants as any[]).filter(p => p.id !== participantId).map((p: any) => p.color));
+  const resolvedColor = color ? resolveColor(usedColors, color) : existing.color;
+
+  const p = await prisma.participant.update({
+    where: { id: participantId },
+    data: { claimed: true, color: resolvedColor },
+  });
+  return mapParticipant(p);
+}
+
+export async function unclaimSeat(code: string, participantId: string): Promise<Participant | null> {
+  const exists = await prisma.participant.findFirst({
+    where: { id: participantId, tableCode: code.toUpperCase() },
+  });
+  if (!exists) return null;
+  const p = await prisma.participant.update({ where: { id: participantId }, data: { claimed: false } });
+  return mapParticipant(p);
+}
+
+export async function removeParticipant(code: string, participantId: string): Promise<boolean> {
+  const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: code.toUpperCase() } });
+  if (!p || p.isHost) return false;
+  // Remove from item consumers then delete participant
+  await prisma.itemConsumer.deleteMany({ where: { participantId } });
+  await prisma.participant.delete({ where: { id: participantId } });
   return true;
 }
 
-export function addItem(code: string, req: AddItemRequest): Item | null {
-  const table = tables.get(code.toUpperCase());
+export async function addItem(code: string, req: AddItemRequest): Promise<Item | null> {
+  const table = await prisma.table.findUnique({
+    where: { code: code.toUpperCase() },
+    include: { participants: { select: { id: true } } },
+  });
   if (!table) return null;
 
-  const validIds = new Set(table.participants.map(p => p.id));
+  const validIds = new Set((table.participants as any[]).map((p: any) => p.id));
   if (!req.consumedByIds.every(id => validIds.has(id))) return null;
 
-  const item: Item = {
-    id: randomUUID(),
-    name: req.name.trim(),
-    priceCents: req.priceCents,
-    quantity: req.quantity,
-    consumedByIds: req.consumedByIds,
-  };
-
-  table.items.push(item);
-  return item;
+  const item = await prisma.item.create({
+    data: {
+      id: randomUUID(),
+      tableCode: code.toUpperCase(),
+      name: req.name.trim(),
+      priceCents: req.priceCents,
+      quantity: req.quantity,
+      consumers: { create: req.consumedByIds.map(pid => ({ participantId: pid })) },
+    },
+    include: { consumers: { select: { participantId: true } } },
+  });
+  return mapItem(item as any);
 }
 
-export function removeItem(code: string, itemId: string): boolean {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return false;
-
-  const index = table.items.findIndex(i => i.id === itemId);
-  if (index === -1) return false;
-
-  table.items.splice(index, 1);
+export async function removeItem(code: string, itemId: string): Promise<boolean> {
+  const item = await prisma.item.findFirst({ where: { id: itemId, tableCode: code.toUpperCase() } });
+  if (!item) return false;
+  await prisma.item.delete({ where: { id: itemId } });
   return true;
 }
 
-export function updateItem(
-  code: string,
-  itemId: string,
-  updates: Partial<{ name: string; priceCents: number; quantity: number; consumedByIds: string[] }>
-): Item | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
+export async function updateItem(code: string, itemId: string, updates: Partial<{ name: string; priceCents: number; quantity: number; consumedByIds: string[] }>): Promise<Item | null> {
+  const existing = await prisma.item.findFirst({ where: { id: itemId, tableCode: code.toUpperCase() } });
+  if (!existing) return null;
 
-  const item = table.items.find(i => i.id === itemId);
-  if (!item) return null;
+  const data: any = {};
+  if (updates.name !== undefined) data.name = updates.name.trim();
+  if (updates.priceCents !== undefined) data.priceCents = updates.priceCents;
+  if (updates.quantity !== undefined) data.quantity = updates.quantity;
 
-  if (updates.name        !== undefined) item.name          = updates.name.trim();
-  if (updates.priceCents  !== undefined) item.priceCents    = updates.priceCents;
-  if (updates.quantity    !== undefined) item.quantity      = updates.quantity;
-  if (updates.consumedByIds !== undefined) item.consumedByIds = updates.consumedByIds;
-
-  return item;
-}
-
-export function updateServiceFee(code: string, enabled: boolean): Table | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
-
-  table.serviceFeeEnabled = enabled;
-  return table;
-}
-
-/** Encerra a sessão da mesa permanentemente */
-export function endTableSession(code: string): Table | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
-  table.isSessionEnded = true;
-  if (!table.isClosed) {
-    table.isClosed = true;
-    table.closedAt = new Date();
+  if (updates.consumedByIds !== undefined) {
+    await prisma.itemConsumer.deleteMany({ where: { itemId } });
+    data.consumers = { create: updates.consumedByIds.map(pid => ({ participantId: pid })) };
   }
-  return table;
+
+  const item = await prisma.item.update({
+    where: { id: itemId },
+    data,
+    include: { consumers: { select: { participantId: true } } },
+  });
+  return mapItem(item as any);
 }
 
-/** Fecha a mesa para todos — emite tableClosed no servidor */
-export function closeTable(code: string): Table | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table || table.isClosed) return null;
-  table.isClosed = true;
-  table.closedAt = new Date();
-  return table;
+export async function toggleServiceFee(code: string, enabled: boolean): Promise<Table | null> {
+  const updated = await prisma.table.update({
+    where: { code: code.toUpperCase() },
+    data: { serviceFeeEnabled: enabled },
+    include: tableInclude,
+  });
+  return mapTable(updated as PrismaTable);
 }
 
-/** Reabre a mesa (host desfaz o fechamento) */
-export function reopenTable(code: string): Table | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table || !table.isClosed) return null;
-
-  table.isClosed = false;
-  table.closedAt = undefined;
-
-  // Remove o status de pago do host ao reabrir
-  const host = table.participants.find(p => p.isHost);
-  if (host) host.hasPaid = false;
-
-  return table;
+export async function closeTable(code: string): Promise<Table | null> {
+  const updated = await prisma.table.update({
+    where: { code: code.toUpperCase() },
+    data: { isClosed: true, closedAt: new Date() },
+    include: tableInclude,
+  });
+  return mapTable(updated as PrismaTable);
 }
 
-/** Transfere o papel de host para outro participante */
-export function transferHost(code: string, newHostId: string): Table | null {
-  const table = tables.get(code.toUpperCase());
+export async function reopenTable(code: string): Promise<Table | null> {
+  const updated = await prisma.table.update({
+    where: { code: code.toUpperCase() },
+    data: { isClosed: false, closedAt: null },
+    include: tableInclude,
+  });
+  return mapTable(updated as PrismaTable);
+}
+
+export async function endTableSession(code: string): Promise<Table | null> {
+  const updated = await prisma.table.update({
+    where: { code: code.toUpperCase() },
+    data: { isSessionEnded: true },
+    include: tableInclude,
+  });
+  return mapTable(updated as PrismaTable);
+}
+
+export async function payParticipant(code: string, participantId: string): Promise<Participant | null> {
+  const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: code.toUpperCase() } });
+  if (!p) return null;
+  const updated = await prisma.participant.update({ where: { id: participantId }, data: { hasPaid: true } });
+  return mapParticipant(updated);
+}
+
+export async function unpayParticipant(code: string, participantId: string): Promise<Participant | null> {
+  const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: code.toUpperCase() } });
+  if (!p) return null;
+  const updated = await prisma.participant.update({ where: { id: participantId }, data: { hasPaid: false } });
+  return mapParticipant(updated);
+}
+
+export async function transferHost(code: string, newHostId: string): Promise<Table | null> {
+  const table = await prisma.table.findUnique({
+    where: { code: code.toUpperCase() },
+    include: { participants: { select: { id: true, claimed: true } } },
+  });
   if (!table) return null;
 
-  const newHost = table.participants.find(p => p.id === newHostId);
-  if (!newHost || !newHost.claimed) return null;
+  const newHost = (table.participants as any[]).find(p => p.id === newHostId);
+  if (!newHost?.claimed) return null;
 
-  table.participants.forEach(p => { p.isHost = false; });
-  newHost.isHost = true;
-  return table;
+  await prisma.participant.updateMany({ where: { tableCode: code.toUpperCase() }, data: { isHost: false } });
+  await prisma.participant.update({ where: { id: newHostId }, data: { isHost: true } });
+
+  return getTable(code);
 }
 
-/** Marca o participante como pago */
-export function payParticipant(code: string, participantId: string): Participant | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) return null;
-  participant.hasPaid = true;
-  return participant;
-}
+// ─── Summary ──────────────────────────────────────────────────────────────────
 
-export function unpayParticipant(code: string, participantId: string): Participant | null {
-  const table = tables.get(code.toUpperCase());
-  if (!table) return null;
-  const participant = table.participants.find(p => p.id === participantId);
-  if (!participant) return null;
-  participant.hasPaid = false;
-  return participant;
-}
-
-// ─── Cálculos ─────────────────────────────────────────────────────────────────
-
-/**
- * Gera o TableSummary completo para o payload do socket.
- * Contém totais globais e detalhamento individual de cada participante.
- */
 export function buildSummary(table: Table): TableSummary {
-  const subtotalCents = table.items.reduce(
-    (sum, item) => sum + item.priceCents * item.quantity,
-    0
-  );
-
-  const serviceFeeCents = table.serviceFeeEnabled
-    ? Math.round((subtotalCents * table.serviceFeePercent) / 100)
-    : 0;
-
-  const couvertTotal = table.couvertCents
-    ? table.couvertCents * table.participants.filter(p => p.claimed).length
-    : 0;
-
-  const grandTotalCents = subtotalCents + serviceFeeCents + couvertTotal;
+  const subtotalCents = table.items.reduce((s, i) => s + i.priceCents * i.quantity, 0);
+  const serviceFeeCents = table.serviceFeeEnabled ? Math.round(subtotalCents * 0.1) : 0;
+  const grandTotalCents = subtotalCents + serviceFeeCents;
 
   const claimedCount = Math.max(1, table.participants.filter(p => p.claimed).length);
-  const feePerPerson = table.serviceFeeEnabled
-    ? Math.round(serviceFeeCents / claimedCount)
-    : 0;
-  const couvertPerPerson = table.couvertCents ?? 0;
+  const feePerPerson = Math.round(serviceFeeCents / claimedCount);
 
   const participants: ParticipantSummary[] = table.participants.map(participant => {
     const consumedItems: ConsumedItemDetail[] = [];
@@ -286,28 +320,18 @@ export function buildSummary(table: Table): TableSummary {
 
     for (const item of table.items) {
       if (!item.consumedByIds.includes(participant.id)) continue;
-
-      const shareCount = Math.max(1, item.consumedByIds.length);
-      const shareCents = Math.round((item.priceCents * item.quantity) / shareCount);
-
-      consumedItems.push({
-        itemId: item.id,
-        name: item.name,
-        quantity: item.quantity,
-        shareCents,
-      });
-
-      subtotal += shareCents;
+      const share = Math.round(item.priceCents / Math.max(1, item.consumedByIds.length));
+      subtotal += share;
+      consumedItems.push({ itemId: item.id, name: item.name, quantity: item.quantity, shareCents: share });
     }
 
-    const totalCents = subtotal + (participant.claimed ? feePerPerson + couvertPerPerson : 0);
-
+    const participantFee = participant.claimed ? feePerPerson : 0;
     return {
       participantId: participant.id,
       name: participant.name,
       subtotalCents: subtotal,
-      serviceFeeCents: participant.claimed ? feePerPerson : 0,
-      totalCents,
+      serviceFeeCents: participantFee,
+      totalCents: subtotal + participantFee,
       consumedItems,
       hasPaid: participant.hasPaid,
     };

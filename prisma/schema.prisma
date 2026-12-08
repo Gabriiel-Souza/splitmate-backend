@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DATABASE_URL_UNPOOLED")
+}
+
+model Table {
+  id                String        @id @default(uuid())
+  code              String        @unique
+  venueName         String
+  serviceFeeEnabled Boolean       @default(false)
+  isClosed          Boolean       @default(false)
+  isSessionEnded    Boolean       @default(false)
+  closedAt          DateTime?
+  createdAt         DateTime      @default(now())
+  participants      Participant[]
+  items             Item[]
+}
+
+model Participant {
+  id        String         @id @default(uuid())
+  tableCode String
+  table     Table          @relation(fields: [tableCode], references: [code], onDelete: Cascade)
+  name      String
+  claimed   Boolean        @default(false)
+  isHost    Boolean        @default(false)
+  hasPaid   Boolean        @default(false)
+  color     String         @default("#817CF7")
+  consumers ItemConsumer[]
+}
+
+model Item {
+  id         String         @id @default(uuid())
+  tableCode  String
+  table      Table          @relation(fields: [tableCode], references: [code], onDelete: Cascade)
+  name       String
+  priceCents Int
+  quantity   Int            @default(1)
+  consumers  ItemConsumer[]
+}
+
+model ItemConsumer {
+  itemId        String
+  participantId String
+  item          Item        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@id([itemId, participantId])
+}
