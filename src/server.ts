@@ -99,6 +99,7 @@ v1.post('/tables/:code/participants/:participantId/unclaim', async (req, res) =>
   const { code, participantId } = req.params;
   const result = await tableService.unclaimSeat(code, participantId);
   if (!result) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  io.to(code.toUpperCase()).emit('participantUnclaimed', { participantId });
   await broadcast(code);
   res.json(await tableService.getTable(code));
 });
