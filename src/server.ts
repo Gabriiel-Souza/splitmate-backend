@@ -199,6 +199,14 @@ v1.post('/tables/:code/end-session', async (req, res) => {
   res.json(table);
 });
 
+v1.delete('/tables/:code', async (req, res) => {
+  const { code } = req.params;
+  const deleted = await tableService.deleteTable(code);
+  if (!deleted) { res.status(404).json({ error: 'NOT_FOUND' }); return; }
+  io.to(code.toUpperCase()).emit('tableDeleted', {});
+  res.json({ success: true });
+});
+
 v1.patch('/tables/:code/host', async (req, res) => {
   const { code } = req.params;
   const { newHostId } = req.body;

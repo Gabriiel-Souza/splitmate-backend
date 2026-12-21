@@ -276,6 +276,13 @@ export async function endTableSession(code: string): Promise<Table | null> {
   return mapTable(updated as PrismaTable);
 }
 
+export async function deleteTable(code: string): Promise<boolean> {
+  const table = await prisma.table.findUnique({ where: { code: code.toUpperCase() } });
+  if (!table) return false;
+  await prisma.table.delete({ where: { code: code.toUpperCase() } });
+  return true;
+}
+
 export async function payParticipant(code: string, participantId: string): Promise<Participant | null> {
   const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: code.toUpperCase() } });
   if (!p) return null;
