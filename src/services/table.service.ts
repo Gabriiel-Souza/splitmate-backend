@@ -329,7 +329,8 @@ export function buildSummary(table: Table): TableSummary {
 
     for (const item of table.items) {
       if (!item.consumedByIds.includes(participant.id)) continue;
-      const share = Math.round(item.priceCents / Math.max(1, item.consumedByIds.length));
+      const fullItemCents = item.priceCents * item.quantity;
+      const share = Math.round(fullItemCents / Math.max(1, item.consumedByIds.length));
       subtotal += share;
       consumedItems.push({ itemId: item.id, name: item.name, quantity: item.quantity, shareCents: share });
     }
