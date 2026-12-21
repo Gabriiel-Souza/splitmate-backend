@@ -320,9 +320,6 @@ export function buildSummary(table: Table): TableSummary {
   const serviceFeeCents = table.serviceFeeEnabled ? Math.round(subtotalCents * 0.1) : 0;
   const grandTotalCents = subtotalCents + serviceFeeCents;
 
-  const claimedCount = Math.max(1, table.participants.filter(p => p.claimed).length);
-  const feePerPerson = Math.round(serviceFeeCents / claimedCount);
-
   const participants: ParticipantSummary[] = table.participants.map(participant => {
     const consumedItems: ConsumedItemDetail[] = [];
     let subtotal = 0;
@@ -335,7 +332,8 @@ export function buildSummary(table: Table): TableSummary {
       consumedItems.push({ itemId: item.id, name: item.name, quantity: item.quantity, shareCents: share });
     }
 
-    const participantFee = participant.claimed ? feePerPerson : 0;
+    // Taxa de serviço proporcional ao consumo do participante
+    const participantFee = table.serviceFeeEnabled ? Math.round(subtotal * 0.1) : 0;
     return {
       participantId: participant.id,
       name: participant.name,
