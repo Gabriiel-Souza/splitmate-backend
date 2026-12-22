@@ -163,5 +163,11 @@ tsc --noEmit
 
 ## Branches
 
-- `develop`: Branch de trabalho
-- `main`: Produção (trigger de deploy no Render)
+- `develop`: Branch de trabalho diário. Todas as mudanças vão aqui primeiro.
+- `main`: Produção. Só recebe merge de develop quando pronto para deploy.
+
+**Fluxo:**
+1. Trabalhar sempre na `develop`
+2. Commitar e fazer push para `develop`
+3. Quando finalizar uma feature ou conjunto de fixes, fazer merge para `main`
+4. Push na `main` dispara deploy automático (Render)
