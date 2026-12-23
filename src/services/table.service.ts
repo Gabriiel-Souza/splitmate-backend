@@ -179,10 +179,31 @@ export async function unclaimSeat(code: string, participantId: string): Promise<
 }
 
 export async function removeParticipant(code: string, participantId: string): Promise<boolean> {
-  const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: code.toUpperCase() } });
+  const normalizedCode = code.toUpperCase();
+  const p = await prisma.participant.findFirst({ where: { id: participantId, tableCode: normalizedCode } });
   if (!p || p.isHost) return false;
-  // Remove from item consumers then delete participant
+
+  // Encontra itens que só têm esse participante como consumidor e os remove
+  const orphanItems = await prisma.item.findMany({
+    where: {
+      tableCode: normalizedCode,
+      consumers: {
+        every: { participantId },
+      },
+    },
+    select: { id: true },
+  });
+
+  if (orphanItems.length > 0) {
+    await prisma.item.deleteMany({
+      where: { id: { in: orphanItems.map(i => i.id) } },
+    });
+  }
+
+  // Remove os consumers do participante que está saindo
   await prisma.itemConsumer.deleteMany({ where: { participantId } });
+
+  // Deleta o participante
   await prisma.participant.delete({ where: { id: participantId } });
   return true;
 }
