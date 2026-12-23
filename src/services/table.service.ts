@@ -271,8 +271,16 @@ export async function toggleServiceFee(code: string, enabled: boolean): Promise<
 }
 
 export async function closeTable(code: string): Promise<Table | null> {
+  const normalizedCode = code.toUpperCase();
+  
+  // Marca todos os participantes como pagos
+  await prisma.participant.updateMany({
+    where: { tableCode: normalizedCode },
+    data: { hasPaid: true },
+  });
+
   const updated = await prisma.table.update({
-    where: { code: code.toUpperCase() },
+    where: { code: normalizedCode },
     data: { isClosed: true, closedAt: new Date() },
     include: tableInclude,
   });
