@@ -67,6 +67,13 @@ v1.get('/tables/:code', async (req, res) => {
   res.json(table);
 });
 
+v1.get('/tables/:code/summary', async (req, res) => {
+  const table = await tableService.getTable(req.params.code);
+  if (!table) { res.status(404).json({ error: 'TABLE_NOT_FOUND', message: 'Mesa não encontrada' }); return; }
+  const summary = tableService.buildSummary(table);
+  res.json(summary);
+});
+
 // ─── Participants ─────────────────────────────────────────────────────────────
 
 v1.post('/tables/:code/participants', async (req, res) => {
